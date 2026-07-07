@@ -98,6 +98,7 @@ class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseServi
 
   def send_attachment_message(phone_number, message)
     attachment = message.attachments.first
+    normalize_opus_content_type(attachment)
     type = %w[image audio video].include?(attachment.file_type) ? attachment.file_type : 'document'
     type_content = {
       'link': attachment.download_url
@@ -117,6 +118,20 @@ class Whatsapp::Providers::WhatsappCloudService < Whatsapp::Providers::BaseServi
     )
 
     process_response(response)
+  end
+
+  # WhatsApp Cloud API rejects outgoing audio served as audio/opus (error 131053),
+  # which is how the Marcel gem re-detects .ogg voice notes stored in ActiveStorage.
+  # Rewriting the blob content type to audio/ogg makes the download URL serve an
+  # accepted Content-Type. No-op for anything that isn't audio/opus.
+  def normalize_opus_content_type(attachment)
+    return unless attachment.file.attached?
+
+    blob = attachment.file.blob
+    return unless blob.content_type == 'audio/opus'
+    return if blob.update(content_type: 'audio/ogg')
+
+    Rails.logger.error("Failed to normalize blob #{blob.id} content_type from audio/opus to audio/ogg")
   end
 
   def process_response(response)
